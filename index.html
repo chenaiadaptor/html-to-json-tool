@@ -1,0 +1,846 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>HTML 知识库转 Markdown / JSON 工具</title>
+
+<script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
+
+<style>
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  font-family: "Microsoft YaHei", system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+  background: #f5f7fa;
+  color: #222;
+}
+
+.app {
+  max-width: 1100px;
+  margin: 0 auto;
+  padding: 36px 20px;
+}
+
+.card {
+  background: #fff;
+  border-radius: 16px;
+  padding: 28px;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.06);
+}
+
+h1 {
+  margin: 0 0 10px;
+  font-size: 28px;
+}
+
+.desc {
+  color: #666;
+  line-height: 1.7;
+  margin-bottom: 24px;
+}
+
+.section {
+  margin-top: 22px;
+  padding-top: 18px;
+  border-top: 1px solid #eee;
+}
+
+label {
+  display: block;
+  font-weight: 600;
+  margin-bottom: 8px;
+}
+
+input[type="file"] {
+  width: 100%;
+  padding: 10px;
+  border: 1px dashed #bbb;
+  border-radius: 10px;
+  background: #fafafa;
+}
+
+button {
+  border: none;
+  border-radius: 8px;
+  background: #2563eb;
+  color: #fff;
+  padding: 11px 16px;
+  font-size: 14px;
+  cursor: pointer;
+  margin: 8px 8px 0 0;
+}
+
+button:hover {
+  background: #1d4ed8;
+}
+
+button.secondary {
+  background: #10b981;
+}
+
+button.secondary:hover {
+  background: #059669;
+}
+
+button:disabled {
+  background: #9ca3af;
+  cursor: not-allowed;
+}
+
+.status {
+  display: none;
+  margin-top: 16px;
+  padding: 12px 14px;
+  border-radius: 8px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+}
+
+.status.ok {
+  display: block;
+  background: #ecfdf5;
+  color: #047857;
+}
+
+.status.err {
+  display: block;
+  background: #fef2f2;
+  color: #b91c1c;
+}
+
+.grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 18px;
+  margin-top: 20px;
+}
+
+.panel {
+  border: 1px solid #e5e7eb;
+  border-radius: 12px;
+  padding: 16px;
+  background: #fafafa;
+}
+
+.panel h3 {
+  margin: 0 0 10px;
+  font-size: 16px;
+}
+
+pre {
+  background: #111827;
+  color: #e5e7eb;
+  padding: 14px;
+  border-radius: 10px;
+  max-height: 420px;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.module-list {
+  line-height: 1.8;
+  color: #444;
+}
+
+@media (max-width: 800px) {
+  .grid {
+    grid-template-columns: 1fr;
+  }
+}
+</style>
+</head>
+
+<body>
+<div class="app">
+  <div class="card">
+    <h1>📚 HTML 知识库转 Markdown / JSON 工具</h1>
+
+    <p class="desc">
+      上传由知识库生成器导出的 HTML 文件，工具会从 HTML 中提取 <code>mdContent</code>，
+      然后生成 Markdown，并按“世界设定、角色档案、剧情事件、关系网”拆分为 Markdown 和 JSON。
+      所有转换都在浏览器本地完成，不会上传到服务器。
+    </p>
+
+    <div class="section">
+      <label for="htmlFile">选择 HTML 文件</label>
+      <input id="htmlFile" type="file" accept=".html,text/html" />
+
+      <div>
+        <button onclick="convertHtmlFile()">开始转换</button>
+        <button class="secondary" onclick="downloadCombinedMarkdown()" id="downloadCombinedMdBtn" disabled>
+          下载 combined.md
+        </button>
+        <button class="secondary" onclick="downloadMarkdownZip()" id="downloadMdZipBtn" disabled>
+          下载拆分 Markdown zip
+        </button>
+        <button class="secondary" onclick="downloadJsonZip()" id="downloadJsonZipBtn" disabled>
+          下载拆分 JSON zip
+        </button>
+      </div>
+
+      <div id="status" class="status"></div>
+    </div>
+
+    <div class="grid">
+      <div class="panel">
+        <h3>模块识别结果</h3>
+        <div id="moduleList" class="module-list">暂未转换</div>
+      </div>
+
+      <div class="panel">
+        <h3>Markdown 预览</h3>
+        <pre id="markdownPreview">暂未转换</pre>
+      </div>
+    </div>
+
+    <div class="section">
+      <h3>JSON 预览</h3>
+      <pre id="jsonPreview">暂未转换</pre>
+    </div>
+  </div>
+</div>
+
+<script>
+const MODULE_MAP = {
+  "世界设定": "general",
+  "角色档案": "character",
+  "剧情事件": "event",
+  "关系网": "relation"
+};
+
+let combinedMarkdown = "";
+let splitMarkdownResult = {};
+let splitJsonResult = {};
+let sourceBaseName = "knowledge";
+
+/**
+ * 设置状态提示
+ */
+function setStatus(message, type = "ok") {
+  const el = document.getElementById("status");
+  el.textContent = message;
+  el.className = "status " + type;
+}
+
+/**
+ * 下载文本文件
+ */
+function downloadTextFile(content, filename, mimeType) {
+  const blob = new Blob([content], { type: mimeType });
+  const url = URL.createObjectURL(blob);
+
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+
+  URL.revokeObjectURL(url);
+}
+
+/**
+ * 从 HTML 中提取 const mdContent = `...`;
+ *
+ * 你的 HTML 示例里核心内容就是：
+ * const mdContent = `
+ * # 世界设定
+ * ...
+ * `;
+ */
+function extractMarkdownFromHtml(htmlText) {
+  const patterns = [
+    /const\s+mdContent\s*=\s*`([\s\S]*?)`\s*;/,
+    /let\s+mdContent\s*=\s*`([\s\S]*?)`\s*;/,
+    /var\s+mdContent\s*=\s*`([\s\S]*?)`\s*;/
+  ];
+
+  for (const pattern of patterns) {
+    const match = htmlText.match(pattern);
+    if (match) {
+      return unescapeTemplateMarkdown(match[1]).trim();
+    }
+  }
+
+  throw new Error("没有在 HTML 中找到 const mdContent = `...`; 内容。请确认 HTML 是由原知识库工具生成的。");
+}
+
+/**
+ * 把 HTML 模板字符串里的转义还原成真实 Markdown
+ */
+function unescapeTemplateMarkdown(text) {
+  return text
+    .replace(/\\`/g, "`")
+    .replace(/\\\$/g, "$")
+    .replace(/\\n/g, "\n")
+    .replace(/\\t/g, "\t");
+}
+
+/**
+ * 按一级标题拆分模块
+ *
+ * 支持：
+ * # 世界设定
+ * # 角色档案
+ * # 剧情事件
+ * # 关系网
+ */
+function splitMarkdownByModule(markdown) {
+  const lines = markdown.split(/\r?\n/);
+  const result = {};
+
+  let currentModuleName = null;
+  let buffer = [];
+
+  function saveCurrent() {
+    if (currentModuleName) {
+      result[currentModuleName] = buffer.join("\n").trim();
+    }
+  }
+
+  for (const line of lines) {
+    const h1Match = line.match(/^#\s+(.+?)\s*$/);
+
+    if (h1Match) {
+      const cleanTitle = cleanTitleText(h1Match[1]);
+
+      if (MODULE_MAP[cleanTitle]) {
+        saveCurrent();
+        currentModuleName = cleanTitle;
+        buffer = [line];
+        continue;
+      }
+    }
+
+    if (currentModuleName) {
+      buffer.push(line);
+    }
+  }
+
+  saveCurrent();
+
+  // 如果没有识别出四大模块，就把整篇当成一个 combined 模块
+  if (Object.keys(result).length === 0) {
+    result["combined"] = markdown.trim();
+  }
+
+  return result;
+}
+
+/**
+ * 清理标题文本
+ */
+function cleanTitleText(text) {
+  return String(text)
+    .replace(/`/g, "")
+    .replace(/^\d+(\.\d+)*\.?\s*/, "")
+    .replace(/\s*\([A-Z]\)\s*$/, "")
+    .trim();
+}
+
+/**
+ * 解析标题：
+ *
+ * ##### 2.1.1.1. `太阳之矛 (S)`
+ *
+ * 得到：
+ * depth = 5
+ * name = 太阳之矛
+ * level = S
+ * is_standard = false
+ */
+function parseHeading(line) {
+  const match = line.match(/^(#{1,6})\s+(.+?)\s*$/);
+  if (!match) return null;
+
+  const depth = match[1].length;
+  let raw = match[2].trim();
+
+  raw = raw.replace(/^\d+(\.\d+)*\.?\s*/, "").trim();
+
+  let isStandard = true;
+
+  if (raw.startsWith("`") && raw.endsWith("`")) {
+    isStandard = false;
+    raw = raw.slice(1, -1);
+  }
+
+  const levelMatch = raw.match(/^(.*?)\s*\(([A-Z])\)\s*$/);
+  let name = raw;
+  let level = "";
+
+  if (levelMatch) {
+    name = levelMatch[1].trim();
+    level = levelMatch[2].trim();
+  }
+
+  return {
+    depth,
+    name,
+    level,
+    is_standard: isStandard
+  };
+}
+
+/**
+ * 解析属性行：
+ *
+ * `别名 (B)`: `激光器、无形的矛`
+ *
+ * 得到：
+ * name = 别名
+ * level = B
+ * value = 激光器、无形的矛
+ */
+function parsePropertyLine(line) {
+  const match = line.match(/^`(.+?)`:\s*`([\s\S]*?)`\s*$/);
+  if (!match) return null;
+
+  let left = match[1].trim();
+  const value = match[2];
+
+  const levelMatch = left.match(/^(.*?)\s*\(([A-Z])\)\s*$/);
+  let name = left;
+  let level = "";
+
+  if (levelMatch) {
+    name = levelMatch[1].trim();
+    level = levelMatch[2].trim();
+  }
+
+  return {
+    name,
+    level,
+    value
+  };
+}
+
+/**
+ * 是否是单独的反引号文本行：
+ *
+ * `这是一段简介`
+ */
+function parseStandaloneCodeText(line) {
+  const match = line.match(/^`([\s\S]*?)`\s*$/);
+  if (!match) return null;
+  return match[1];
+}
+
+/**
+ * 是否是列表项：
+ *
+ * * `内容`
+ */
+function parseListItem(line) {
+  const match = line.match(/^\*\s+`?(.+?)`?\s*$/);
+  if (!match) return null;
+  return match[1].trim();
+}
+
+/**
+ * 解析代码块中的推理过程和引用
+ */
+function parseReasonBlock(blockText) {
+  const result = {
+    reason: "",
+    reference: []
+  };
+
+  const lines = blockText.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+
+  for (const line of lines) {
+    if (line.startsWith("推理过程:")) {
+      result.reason = line.replace(/^推理过程:\s*/, "").trim();
+      continue;
+    }
+
+    const refMatch = line.match(/^\[(L\d+)\]\s*<([\s\S]*)>$/);
+    if (refMatch) {
+      result.reference.push({
+        line: refMatch[1],
+        text: refMatch[2]
+      });
+    }
+  }
+
+  return result;
+}
+
+/**
+ * 创建节点
+ */
+function createNode({ name, level = "", hint = "node", data = [], is_standard = true }) {
+  return {
+    name,
+    level,
+    hint,
+    data,
+    is_standard
+  };
+}
+
+/**
+ * 判断一个节点是否有子标题节点
+ */
+function hasChildNodes(node) {
+  return Array.isArray(node.data) && node.data.some(child => child && typeof child === "object" && "hint" in child);
+}
+
+/**
+ * Markdown 转 JSON
+ *
+ * 主要支持你当前 HTML 中的结构：
+ * - 标题层级：# / ## / ### / #### / #####
+ * - 属性行：`字段 (等级)`: `值`
+ * - 单独文本：`文本`
+ * - 推理代码块：``` ... ```
+ */
+function markdownToJson(markdown) {
+  const lines = markdown.split(/\r?\n/);
+
+  let root = null;
+  const stack = [];
+  let lastValueNode = null;
+
+  let inCodeBlock = false;
+  let codeBuffer = [];
+
+  function attachReasonToLastNode(blockText) {
+    if (!lastValueNode) return;
+
+    const parsed = parseReasonBlock(blockText);
+
+    if (lastValueNode.hint === "str" && lastValueNode.data && typeof lastValueNode.data === "object") {
+      lastValueNode.data.reason = parsed.reason;
+      lastValueNode.data.reference = parsed.reference;
+    }
+  }
+
+  function findParent(depth) {
+    while (stack.length && stack[stack.length - 1].depth >= depth) {
+      stack.pop();
+    }
+
+    return stack.length ? stack[stack.length - 1].node : null;
+  }
+
+  function ensureParentCanHoldChildren(parent) {
+    if (!parent) return;
+
+    if (!Array.isArray(parent.data)) {
+      parent.data = [];
+    }
+
+    if (parent.hint === "str" || parent.hint === "list" || parent.hint === "dict") {
+      parent.hint = "node";
+    }
+  }
+
+  for (let i = 0; i < lines.length; i++) {
+    const rawLine = lines[i];
+    const line = rawLine.trim();
+
+    if (line.startsWith("```")) {
+      if (!inCodeBlock) {
+        inCodeBlock = true;
+        codeBuffer = [];
+      } else {
+        inCodeBlock = false;
+        attachReasonToLastNode(codeBuffer.join("\n"));
+        codeBuffer = [];
+      }
+      continue;
+    }
+
+    if (inCodeBlock) {
+      codeBuffer.push(rawLine);
+      continue;
+    }
+
+    if (!line) continue;
+
+    const heading = parseHeading(line);
+
+    if (heading) {
+      const node = createNode({
+        name: heading.name,
+        level: heading.level,
+        hint: "node",
+        data: [],
+        is_standard: heading.is_standard
+      });
+
+      if (!root) {
+        root = node;
+        stack.push({ depth: heading.depth, node });
+      } else {
+        const parent = findParent(heading.depth);
+
+        if (parent) {
+          ensureParentCanHoldChildren(parent);
+          parent.data.push(node);
+        } else {
+          // 如果出现多个一级标题，但当前函数只处理一个模块，则挂到 root 下
+          root.data.push(node);
+        }
+
+        stack.push({ depth: heading.depth, node });
+      }
+
+      lastValueNode = null;
+      continue;
+    }
+
+    const prop = parsePropertyLine(line);
+
+    if (prop) {
+      const parent = stack.length ? stack[stack.length - 1].node : root;
+
+      if (!parent) continue;
+
+      if (parent.hint === "node" && Array.isArray(parent.data) && parent.data.length === 0) {
+        parent.hint = "dict";
+      }
+
+      if (parent.hint !== "dict") {
+        parent.hint = "dict";
+        parent.data = Array.isArray(parent.data) ? parent.data : [];
+      }
+
+      const propNode = {
+        name: prop.name,
+        level: prop.level,
+        hint: "str",
+        data: {
+          value: prop.value,
+          reason: "",
+          reference: []
+        },
+        is_standard: false
+      };
+
+      parent.data.push(propNode);
+      lastValueNode = propNode;
+      continue;
+    }
+
+    const standaloneText = parseStandaloneCodeText(line);
+
+    if (standaloneText !== null) {
+      const current = stack.length ? stack[stack.length - 1].node : root;
+
+      if (current) {
+        current.hint = "str";
+        current.data = {
+          value: standaloneText,
+          reason: "",
+          reference: []
+        };
+        lastValueNode = current;
+      }
+
+      continue;
+    }
+
+    const listItem = parseListItem(line);
+
+    if (listItem !== null) {
+      const current = stack.length ? stack[stack.length - 1].node : root;
+
+      if (current) {
+        if (current.hint !== "list") {
+          current.hint = "list";
+          current.data = [];
+        }
+
+        current.data.push({
+          value: listItem,
+          reason: "",
+          reference: []
+        });
+
+        lastValueNode = null;
+      }
+
+      continue;
+    }
+  }
+
+  if (!root) {
+    throw new Error("Markdown 中没有找到一级标题，无法生成 JSON。");
+  }
+
+  return root;
+}
+
+/**
+ * 模块名转文件名
+ */
+function moduleNameToFileBase(moduleName) {
+  if (MODULE_MAP[moduleName]) return MODULE_MAP[moduleName];
+  return moduleName;
+}
+
+/**
+ * 主转换函数
+ */
+async function convertHtmlFile() {
+  const input = document.getElementById("htmlFile");
+
+  if (!input.files.length) {
+    setStatus("请先选择一个 HTML 文件。", "err");
+    return;
+  }
+
+  const file = input.files[0];
+  sourceBaseName = file.name.replace(/\.html?$/i, "") || "knowledge";
+
+  try {
+    const htmlText = await file.text();
+
+    combinedMarkdown = extractMarkdownFromHtml(htmlText);
+    splitMarkdownResult = splitMarkdownByModule(combinedMarkdown);
+    splitJsonResult = {};
+
+    const moduleNames = Object.keys(splitMarkdownResult);
+
+    for (const moduleName of moduleNames) {
+      splitJsonResult[moduleName] = markdownToJson(splitMarkdownResult[moduleName]);
+    }
+
+    document.getElementById("downloadCombinedMdBtn").disabled = false;
+    document.getElementById("downloadMdZipBtn").disabled = false;
+    document.getElementById("downloadJsonZipBtn").disabled = false;
+
+    updatePreview();
+
+    setStatus(
+      `转换成功！\n识别到 ${moduleNames.length} 个模块：${moduleNames.join("、")}`,
+      "ok"
+    );
+  } catch (err) {
+    console.error(err);
+    setStatus("转换失败：" + err.message, "err");
+  }
+}
+
+/**
+ * 更新页面预览
+ */
+function updatePreview() {
+  const moduleList = document.getElementById("moduleList");
+  const markdownPreview = document.getElementById("markdownPreview");
+  const jsonPreview = document.getElementById("jsonPreview");
+
+  const moduleNames = Object.keys(splitMarkdownResult);
+
+  moduleList.innerHTML = moduleNames.map(name => {
+    const md = splitMarkdownResult[name] || "";
+    const json = splitJsonResult[name] || {};
+    const fileBase = moduleNameToFileBase(name);
+
+    return `
+      <div>
+        <strong>${name}</strong>
+        <br />
+        Markdown: ${fileBase}.md，
+        JSON: ${fileBase}.json，
+        字符数: ${md.length}
+      </div>
+    `;
+  }).join("<hr />");
+
+  markdownPreview.textContent = combinedMarkdown.slice(0, 6000) + (combinedMarkdown.length > 6000 ? "\n\n...（预览截断）" : "");
+
+  const firstModule = moduleNames[0];
+  if (firstModule) {
+    const jsonText = JSON.stringify(splitJsonResult[firstModule], null, 2);
+    jsonPreview.textContent = jsonText.slice(0, 6000) + (jsonText.length > 6000 ? "\n\n...（预览截断）" : "");
+  } else {
+    jsonPreview.textContent = "暂无 JSON";
+  }
+}
+
+/**
+ * 下载 combined.md
+ */
+function downloadCombinedMarkdown() {
+  if (!combinedMarkdown) {
+    setStatus("请先完成转换。", "err");
+    return;
+  }
+
+  downloadTextFile(
+    combinedMarkdown,
+    `${sourceBaseName}.md`,
+    "text/markdown;charset=utf-8"
+  );
+}
+
+/**
+ * 下载拆分后的 Markdown zip
+ */
+async function downloadMarkdownZip() {
+  if (!Object.keys(splitMarkdownResult).length) {
+    setStatus("请先完成转换。", "err");
+    return;
+  }
+
+  const zip = new JSZip();
+
+  for (const [moduleName, md] of Object.entries(splitMarkdownResult)) {
+    const fileBase = moduleNameToFileBase(moduleName);
+    zip.file(`${fileBase}.md`, md);
+  }
+
+  const blob = await zip.generateAsync({ type: "blob" });
+  const url = URL.createObjectURL(blob);
+
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `${sourceBaseName}_markdown.zip`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+
+  URL.revokeObjectURL(url);
+}
+
+/**
+ * 下载拆分后的 JSON zip
+ */
+async function downloadJsonZip() {
+  if (!Object.keys(splitJsonResult).length) {
+    setStatus("请先完成转换。", "err");
+    return;
+  }
+
+  const zip = new JSZip();
+
+  for (const [moduleName, jsonObj] of Object.entries(splitJsonResult)) {
+    const fileBase = moduleNameToFileBase(moduleName);
+    zip.file(`${fileBase}.json`, JSON.stringify(jsonObj, null, 2));
+  }
+
+  const blob = await zip.generateAsync({ type: "blob" });
+  const url = URL.createObjectURL(blob);
+
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `${sourceBaseName}_json.zip`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+
+  URL.revokeObjectURL(url);
+}
+</script>
+</body>
+</html>
